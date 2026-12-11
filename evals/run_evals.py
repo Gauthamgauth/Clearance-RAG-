@@ -95,10 +95,15 @@ JUDGE_SYSTEM = """You are a strict evaluator of a retrieval-augmented assistant.
 You get the question, a reference answer, the system's answer, and the numbered sources it cited.
 1. Split the system answer into atomic factual claims (ignore greetings/filler).
 2. For each claim:
-   - supported: true ONLY if the cited sources support it (no outside knowledge).
+   - supported: true ONLY if the cited sources support it (no outside knowledge). It is NOT
+     supported if the source is about a different entity than the claim (e.g. another incident
+     ID, department, level or person), even if the wording matches.
    - citations: the [n] markers attached to that claim ([] if none).
    - citation_correct: true if at least one of those cited sources supports the claim; false if no citation.
-3. answer_correct: true if the answer conveys the key facts of the reference answer without contradicting it.
+3. answer_correct: true if the answer conveys the KEY facts of the reference answer and does not
+   contradict it. Extra correct details beyond the reference are fine and must NOT make it false.
+   Mark false only if a key fact is missing, a fact is wrong, or the answer is about a different
+   entity (team, incident, department, person) than the question asks about.
 Return JSON: {"claims":[{"claim":str,"supported":bool,"citations":[int],"citation_correct":bool}],
 "answer_correct":bool,"reason":str}"""
 

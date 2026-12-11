@@ -26,7 +26,8 @@ class VectorStore(ABC):
     @abstractmethod
     def delete(self, ids: list[str]) -> None: ...
     @abstractmethod
-    def search(self, query_vector: list[float], roles: list[str], k: int = 5) -> list[dict]: ...
+    def search(self, query_vector: list[float], roles: list[str], k: int = 5,
+               contains: str | None = None) -> list[dict]: ...
     @abstractmethod
     def count(self) -> int: ...
 
@@ -66,13 +67,14 @@ class ChromaStore(VectorStore):
         if ids:
             self.col.delete(ids=ids)
 
-    def search(self, query_vector, roles, k=5):
+    def search(self, query_vector, roles, k=5, contains=None):
         roles = validate_roles(roles)
         clauses = [{f"role_{r}": True} for r in roles]
         where = clauses[0] if len(clauses) == 1 else {"$or": clauses}
+        kwargs = {"where_document": {"$contains": contains}} if contains else {}
 
         res = self.col.query(query_embeddings=[query_vector], n_results=k, where=where,
-                             include=["documents", "metadatas", "distances"])
+                             include=["documents", "metadatas", "distances"], **kwargs)
         hits = []
         for cid, doc, md, dist in zip(res["ids"][0], res["documents"][0],
                                       res["metadatas"][0], res["distances"][0]):
