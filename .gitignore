@@ -1,0 +1,35 @@
+$gi = @'
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Data: large or re-downloadable (handbook: see SOURCE.md)
+data/raw/handbook/*
+!data/raw/handbook/SOURCE.md
+data/processed/handbook.jsonl
+data/processed/chunks.jsonl
+# ~120 MB, over GitHub's 100 MB limit
+data/processed/embeddings.npz
+data/chroma/
+
+# Eval run outputs
+evals/results/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+.streamlit/secrets.toml
+'@
+[IO.File]::WriteAllText("$PWD\.gitignore", $gi)
+git check-ignore .env data/chroma data/processed/embeddings.npz
