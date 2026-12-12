@@ -1,0 +1,38 @@
+name: clearance
+
+x-app: &app
+  build: .
+  image: clearance-app:local
+  env_file: .env                      # secrets come from .env at runtime, never baked into the image
+  volumes:
+    - ./data:/app/data                # local Chroma index + chunks
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mcp:
+    <<: *app
+    command: ["python", "-m", "mcp_server.server"]
+    environment:
+      MCP_HOST: 0.0.0.0               # reachable from outside the container
+    ports: ["8001:8001"]
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    image: clearance-ui:local
+    environment:
+      API_URL: http://api:8000        # service name on the compose network
+    ports: ["8501:8501"]
+    depends_on:
+      api:
+        condition: service_healthy

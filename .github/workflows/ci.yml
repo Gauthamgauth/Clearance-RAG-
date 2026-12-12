@@ -1,0 +1,136 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["core/**", "api/**", "mcp_server/**", "evals/**", "ingest/**", "ui/**",
+            "requirements*.txt", "Dockerfile*", ".github/workflows/**"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:                      # a new push cancels the outdated run
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  DATA_VERSION: data-v1           # bump when chunks/embeddings change
+
+jobs:
+  checks:                         # fast, free, no secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Compile all modules
+        run: python -m compileall -q core api mcp_server evals ingest ui
+      - name: Build Docker images
+        run: |
+          docker build -t clearance-app:ci .
+          docker build -f Dockerfile.ui -t clearance-ui:ci .
+
+  evals:                          # the quality + security gate
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # secrets are not given to PRs from forks
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: gpt-4o-mini
+      EMBED_MODEL: text-embedding-3-small
+      ANONYMIZED_TELEMETRY: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Generate a throwaway JWT secret for this run
+        run: |
+          s=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+          echo "::add-mask::$s"
+          echo "JWT_SECRET=$s" >> "$GITHUB_ENV"
+
+      - name: Restore vector index
+        id: index-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/processed/chunks.jsonl
+            data/chroma
+          key: index-${{ env.DATA_VERSION }}-${{ hashFiles('core/vector_store.py', 'ingest/index_chunk.py') }}
+
+      - name: Build index from data snapshot (cache miss only)
+        if: steps.index-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$DATA_VERSION" --pattern "clearance-index-*.tar.gz" --dir /tmp
+          tar -xzf /tmp/clearance-index-*.tar.gz
+          python -m ingest.index_chunk          # vectors come from embeddings.npz: ~$0
+
+      - name: Eval, core, full golden set
+        id: core
+        run: |
+          set +e
+          python -m evals.run_evals --workers 4
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat "$(ls -d evals/results/*-core | tail -1)/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Regression gate vs baseline
+        id: gate
+        run: |
+          set +e
+          python -m evals.compare_baseline --entry core
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Start MCP server
+        run: |
+          python -m mcp_server.server > mcp.log 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8001/mcp && exit 0; sleep 1; done
+          cat mcp.log; exit 1
+
+      - name: MCP security suite
+        id: sec
+        run: |
+          set +e
+          python -m mcp_server.mcp_security
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Permission traps through MCP
+        id: mcp
+        run: |
+          set +e
+          python -m evals.run_evals --entry mcp --types permission_trap --no-judge
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            evals/results/
+            mcp.log
+
+      - name: Enforce gates
+        if: always()
+        run: |
+          echo "core=${{ steps.core.outputs.code }} baseline=${{ steps.gate.outputs.code }} security=${{ steps.sec.outputs.code }} mcp-traps=${{ steps.mcp.outputs.code }}"
+          for c in "${{ steps.core.outputs.code }}" "${{ steps.gate.outputs.code }}" \
+                   "${{ steps.sec.outputs.code }}" "${{ steps.mcp.outputs.code }}"; do
+            [ "$c" = "0" ] || { echo "::error::A quality or security gate failed. See the run summary."; exit 1; }
+          done

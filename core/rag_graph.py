@@ -17,6 +17,7 @@ CLI (from project root):
   python -m core.rag_graph --roles hr "What is the salary band for an L4 engineer?"
 """
 import argparse
+import re
 import time
 from typing import TypedDict
 
@@ -25,13 +26,26 @@ from langgraph.graph import END, START, StateGraph
 from core.embeddings import embed_texts
 from core.llm import chat_json
 from core.vector_store import get_store, validate_roles
+from core.tracing import current_trace_id, flush, langgraph_callbacks, observe, tag_trace
 
-import re
 
 # Exact identifiers that embeddings blur together: INC-2026-104, SEC-12, PRJ-7-3 ...
 ID_SCAN_K = 50         # wide role-filtered pool to scan for exact identifiers
 ID_PATTERN = re.compile(r"\b[A-Z]{2,}-\d{2,}(?:-\d+)*\b")
 EXACT_BONUS = 1.0      # exact-ID hits always rank above pure semantic hits
+# Job levels: "L3", "level 3", "Level 3"
+LEVEL_PATTERN = re.compile(r"\b(?:L|Level\s*)(\d{1,2})\b", re.IGNORECASE)
+
+
+def ungrounded_terms(question: str, cited: list[dict]) -> list[str]:
+    """Deterministic check: every level / ID named in the question must appear
+    in at least one cited source. Catches 'generic example presented as the answer'."""
+    text = " ".join(f"{c['title']} {c['heading']} {c['text']}" for c in cited)
+    have_levels = set(LEVEL_PATTERN.findall(text))
+    missing = [f"L{n}" for n in dict.fromkeys(LEVEL_PATTERN.findall(question))
+               if n not in have_levels]
+    missing += [i for i in dict.fromkeys(ID_PATTERN.findall(question)) if i not in text]
+    return missing
 
 
 TOP_K_PER_QUERY = 6
@@ -80,12 +94,14 @@ def rewrite(state: RAGState) -> dict:
     retry_note = ""
     if state.get("attempts", 0) > 0:
         retry_note = (f"\nA previous search for '{state.get('query')}' found nothing relevant. "
-                      "Rephrase with different wording or broader terms.")
+                      "Rephrase with different wording or synonyms, but KEEP every specific "
+                      "name, ID, level, team and date from the question. Do not generalise.")
     data, u = chat_json(
         "You rewrite a user's question into one standalone search query for an internal "
         "company knowledge base. Resolve pronouns using the chat history. Keep names, "
         "numbers and key terms. Return JSON: {\"query\": \"...\"}",
         f"Chat history:\n{history or '(none)'}\n\nQuestion: {state['question']}{retry_note}",
+        name="rewrite",
     )
     return {"query": data.get("query") or state["question"], "usage": _add_usage(state, u)}
 
@@ -97,6 +113,7 @@ def decompose(state: RAGState) -> dict:
         "sub-queries. Otherwise return the query unchanged as a single item. "
         "Return JSON: {\"sub_queries\": [\"...\"]}",
         f"Query: {state['query']}",
+        name="decompose",
     )
     subs = [s for s in (data.get("sub_queries") or []) if isinstance(s, str) and s.strip()][:3]
     return {"sub_queries": subs or [state["query"]], "usage": _add_usage(state, u)}
@@ -147,6 +164,7 @@ def grade(state: RAGState) -> dict:
         "level, document), the passage must be about that SAME entity.\n"
         "Return JSON: {\"relevant\": [indices]} (empty list if none).",
         f"Question: {state['question']}\n\nPassages:\n{listing}",
+        name="grade",
     )
     idx = [i for i in (data.get("relevant") or []) if isinstance(i, int) and 0 <= i < len(cands)]
     return {"relevant": [cands[i] for i in dict.fromkeys(idx)],
@@ -168,17 +186,29 @@ def answer(state: RAGState) -> dict:
         "level), use ONLY sources about that exact entity. Never move facts from one entity "
         "to another, and do not list other entities unless asked.\n"
         "- Never present examples, hypotheticals or general guidance as the specific answer.\n"
-        "- If the sources only cover a related or general topic, set found to false.\n"
-        "Return JSON: {\"found\": true|false, \"answer\": \"...\", \"cited\": [source numbers]}",
+        "First decide `direct`:\n"
+        "  true  = the sources explicitly state what the question asks, for the exact entity asked "
+        "about (e.g. the actual L3 Engineering band, the actual date, the actual person).\n"
+        "  false = the sources only give general methodology, examples, ranges for other entities, "
+        "or a related topic.\n"
+        "Return JSON: {\"direct\": true|false, \"found\": true|false, \"answer\": \"...\", "
+        "\"cited\": [source numbers]}",
         f"Question: {state['question']}\n\nSources:\n{listing}",
+        name="answer",
     )
     usage = _add_usage(state, u)
     cited = [n for n in (data.get("cited") or []) if isinstance(n, int) and 1 <= n <= len(srcs)]
+    # code enforces it: general/example-only material is not an answer
     if not data.get("found") or not data.get("answer") or not cited:
         return {"answer": REFUSAL, "citations": [], "status": "not_found", "usage": usage}
-    citations = [{"n": n, "title": srcs[n - 1]["title"], "heading": srcs[n - 1]["heading"],
-                  "url": srcs[n - 1]["url"], "doc_id": srcs[n - 1]["doc_id"],
-                  "chunk_id": srcs[n - 1]["chunk_id"]} for n in dict.fromkeys(cited)]
+    cited_n = list(dict.fromkeys(cited))
+    cited_chunks = [srcs[n - 1] for n in cited_n]
+    # code enforces grounding: the specific level/ID asked about must be in a cited source
+    if ungrounded_terms(state["question"], cited_chunks):
+        return {"answer": REFUSAL, "citations": [], "status": "not_found", "usage": usage}
+    citations = [{"n": n, "title": c["title"], "heading": c["heading"], "url": c["url"],
+                  "doc_id": c["doc_id"], "chunk_id": c["chunk_id"]}
+                 for n, c in zip(cited_n, cited_chunks)]
     return {"answer": data["answer"], "citations": citations, "status": "answered", "usage": usage}
 
 
@@ -220,12 +250,16 @@ def build_graph():
 GRAPH = build_graph()
 
 
-def ask(question: str, roles: list[str], history: list[dict] | None = None) -> dict:
+@observe(name="clearance.ask")
+def ask(question: str, roles: list[str], history: list[dict] | None = None,
+        user_id: str | None = None, entry: str = "core") -> dict:
     """Public entry point used by the API, the MCP server and the evals."""
     roles = validate_roles(roles)
     t0 = time.perf_counter()
     out = GRAPH.invoke({"question": question, "roles": roles, "history": history or [],
-                        "attempts": 0})
+                        "attempts": 0},
+                       config={"callbacks": langgraph_callbacks(), "run_name": "rag_graph"})
+    tag_trace(user_id, roles, entry, out["status"])
     return {
         "question": question,
         "roles": roles,
@@ -237,8 +271,8 @@ def ask(question: str, roles: list[str], history: list[dict] | None = None) -> d
         "sub_queries": out.get("sub_queries", []),
         "usage": out.get("usage", {}),
         "latency_s": round(time.perf_counter() - t0, 2),
+        "trace_id": current_trace_id(),
     }
-
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -251,4 +285,5 @@ if __name__ == "__main__":
     for c in r["citations"]:
         print(f"  [{c['n']}] {c['title']} > {c['heading']}\n      {c['url']}")
     print(f"\nstatus={r['status']}  sub_queries={r['sub_queries']}")
-    print(f"latency={r['latency_s']}s  usage={r['usage']}")
+    print(f"latency={r['latency_s']}s  usage={r['usage']}  trace_id={r['trace_id']}")
+    flush()                                   # send traces before the script exits

@@ -5,7 +5,7 @@ Run (from project root):
   uvicorn api.main:app --reload --port 8000
 Docs:
   http://localhost:8000/docs
-  
+
 """
 
 
@@ -100,9 +100,9 @@ def me(user: User = Depends(current_user)):
 @app.post("/ask")
 def ask_endpoint(req: AskRequest, user: User = Depends(current_user)):
     # sync def -> FastAPI runs it in a worker thread, so slow LLM calls don't block others
-    result = ask(req.question, user.roles, [m.model_dump() for m in req.history])
+    result = ask(req.question, user.roles, [m.model_dump() for m in req.history],
+                 user_id=user.sub, entry="api")
     return {"user": user.sub, **result}
-
 
 @app.post("/search")
 def search_endpoint(req: SearchRequest, user: User = Depends(current_user)):

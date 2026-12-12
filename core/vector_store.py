@@ -4,6 +4,7 @@ Every search REQUIRES roles. There is no code path without a role filter.
 """
 import os
 from abc import ABC, abstractmethod
+from collections import defaultdict
 
 ALL_ROLES = ("employee", "manager", "hr", "engineering")
 
@@ -30,6 +31,10 @@ class VectorStore(ABC):
                contains: str | None = None) -> list[dict]: ...
     @abstractmethod
     def count(self) -> int: ...
+    @abstractmethod
+    def get_document_chunks(self, doc_id: str, roles: list[str]) -> list[dict]: ...
+    @abstractmethod
+    def list_collections(self, roles: list[str]) -> list[dict]: ...
 
 
 class ChromaStore(VectorStore):
@@ -42,6 +47,41 @@ class ChromaStore(VectorStore):
     def get_hashes(self) -> dict[str, str]:
         res = self.col.get(include=["metadatas"])
         return {i: m["content_hash"] for i, m in zip(res["ids"], res["metadatas"])}
+
+    @staticmethod
+    def _role_where(roles):
+        clauses = [{f"role_{r}": True} for r in roles]
+        return clauses[0] if len(clauses) == 1 else {"$or": clauses}
+
+    @staticmethod
+    def _check(md, roles):
+        """Defence in depth: re-check every returned chunk against the caller's roles."""
+        if not set(md["allowed_roles"].split(",")) & set(roles):
+            raise RuntimeError("Permission filter failure")
+
+    def get_document_chunks(self, doc_id, roles):
+        roles = validate_roles(roles)
+        # role filter is part of the query: a forbidden doc and a missing doc look identical (empty)
+        res = self.col.get(where={"$and": [{"doc_id": doc_id}, self._role_where(roles)]},
+                           include=["documents", "metadatas"])
+        chunks = []
+        for cid, text, md in zip(res["ids"], res["documents"], res["metadatas"]):
+            self._check(md, roles)
+            chunks.append({"chunk_id": cid, "text": text, "doc_id": md["doc_id"],
+                           "chunk_index": md["chunk_index"], "title": md["title"],
+                           "heading": md["heading"], "url": md["url"]})
+        return sorted(chunks, key=lambda c: c["chunk_index"])
+
+    def list_collections(self, roles):
+        roles = validate_roles(roles)
+        res = self.col.get(where=self._role_where(roles), include=["metadatas"])
+        docs = defaultdict(set)
+        for md in res["metadatas"]:
+            self._check(md, roles)
+            section = md.get("section") or md["doc_id"].split("/")[1]
+            docs[(md["source"], section)].add(md["doc_id"])
+        return [{"source": src, "collection": sec, "documents": len(ids)}
+                for (src, sec), ids in sorted(docs.items())]
 
     @staticmethod
     def _metadata(c: dict) -> dict:
@@ -69,8 +109,7 @@ class ChromaStore(VectorStore):
 
     def search(self, query_vector, roles, k=5, contains=None):
         roles = validate_roles(roles)
-        clauses = [{f"role_{r}": True} for r in roles]
-        where = clauses[0] if len(clauses) == 1 else {"$or": clauses}
+        where = self._role_where(roles)
         kwargs = {"where_document": {"$contains": contains}} if contains else {}
 
         res = self.col.query(query_embeddings=[query_vector], n_results=k, where=where,

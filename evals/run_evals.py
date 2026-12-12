@@ -13,9 +13,12 @@ Usage (from project root)
   python -m evals.run_evals                         # full set, direct core call, with judge
   python -m evals.run_evals --limit 20 --no-judge   # quick smoke run
   python -m evals.run_evals --entry api             # through FastAPI (API must be running)
+  python -m evals.run_evals --entry mcp             # through the MCP server (must be running)
 
 Exit code 1 if a gate fails (used by CI later).
 """
+
+import asyncio
 import argparse
 import json
 import os
@@ -25,12 +28,14 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+from core.tracing import flush, score
 
 import requests
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from core.auth import DEMO_USERS
+from core.auth import DEMO_USERS, create_token
+from core.tracing import flush, score
 
 load_dotenv()
 
@@ -63,7 +68,7 @@ class CoreRunner:
         self._ask = rag_graph.ask
 
     def __call__(self, question: str, user: str) -> dict:
-        return self._ask(question, USERS[user])
+        return self._ask(question, USERS[user], user_id=user, entry="eval")
 
 
 class ApiRunner:
@@ -83,6 +88,45 @@ class ApiRunner:
         r.raise_for_status()
         out = r.json()
         out["latency_s"] = round(time.perf_counter() - t0, 2)   # end-to-end incl. HTTP
+        return out
+
+class McpRunner:
+    """Goes through the MCP server (streamable HTTP + bearer JWT), like an AI agent would.
+    The role comes only from each user's token; the tool call carries just the question."""
+    def __init__(self, url: str):
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamablehttp_client
+        self.url = url
+        self._session_cls, self._client = ClientSession, streamablehttp_client
+        self.tokens = {u: create_token(u) for u in USERS}
+        asyncio.run(self._check_tools())           # fail fast if the server is down
+
+    async def _check_tools(self):
+        async with self._client(self.url, headers=self._auth("alice")) as (r, w, _):
+            async with self._session_cls(r, w) as s:
+                await s.initialize()
+                names = {t.name for t in (await s.list_tools()).tools}
+        missing = {"ask", "search_docs", "get_document", "list_collections"} - names
+        if missing:
+            raise RuntimeError(f"MCP server is missing tools: {missing}")
+
+    def _auth(self, user: str) -> dict:
+        return {"Authorization": f"Bearer {self.tokens[user]}"}
+
+    async def _ask(self, question: str, user: str) -> dict:
+        async with self._client(self.url, headers=self._auth(user)) as (r, w, _):
+            async with self._session_cls(r, w) as s:
+                await s.initialize()
+                res = await s.call_tool("ask", {"question": question})
+        if res.isError:
+            raise RuntimeError(res.content[0].text if res.content else "MCP tool error")
+        return json.loads(res.content[0].text)
+
+    def __call__(self, question: str, user: str) -> dict:
+        # each worker thread gets its own event loop + MCP session
+        t0 = time.perf_counter()
+        out = asyncio.run(self._ask(question, user))
+        out["latency_s"] = round(time.perf_counter() - t0, 2)   # end-to-end incl. MCP
         return out
 
 
@@ -192,6 +236,16 @@ def evaluate(item: dict, user: str, mode: str, runner, use_judge: bool) -> dict:
         rec.update(retrieval_metrics(item, result))
     if use_judge and expected_status == "answered" and result["status"] == "answered":
         rec.update(judge(item["question"], item.get("reference_answer", ""), result))
+
+    # attach eval results to the Langfuse trace of this run (no-op without Langfuse keys)
+    tid = result.get("trace_id")
+    score(tid, "leak", float(rec["leak"]))                       # must always be 0
+    score(tid, "status_ok", float(rec["status_ok"]), comment=f"{item['id']} {mode}")
+    for k in ("faithfulness", "citation_accuracy", "recall_at_5"):
+        if rec.get(k) is not None:
+            score(tid, k, rec[k])
+    if "answer_correct" in rec:
+        score(tid, "answer_correct", float(rec["answer_correct"]))
     return rec
 
 
@@ -257,8 +311,9 @@ def write_markdown(path: Path, s: dict, gates: dict) -> None:
 # ---------------------------------------------------------------------------
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--entry", choices=["core", "api"], default="core")
-    ap.add_argument("--api-url", default=os.getenv("API_URL", "http://localhost:8000"))
+    ap.add_argument("--entry", choices=["core", "api", "mcp"], default="core")      
+    ap.add_argument("--api-url", default=os.getenv("API_URL", "http://localhost:8000"))  
+    ap.add_argument("--mcp-url", default=os.getenv("MCP_URL", "http://127.0.0.1:8001/mcp"))  
     ap.add_argument("--types", default="answerable,cross_doc,not_in_docs,permission_trap")
     ap.add_argument("--limit", type=int, default=0, help="max items per type (0 = all)")
     ap.add_argument("--workers", type=int, default=4)
@@ -276,7 +331,9 @@ def main() -> int:
 
     jobs = [(g, g["user"], "main") for g in items]
     jobs += [(g, g["control_user"], "control") for g in items if g.get("control_user")]
-    runner = CoreRunner() if args.entry == "core" else ApiRunner(args.api_url)
+    runner = {"core": lambda: CoreRunner(),
+              "api": lambda: ApiRunner(args.api_url),
+              "mcp": lambda: McpRunner(args.mcp_url)}[args.entry]()
     print(f"entry={args.entry}  items={len(items)}  runs={len(jobs)}  judge={not args.no_judge}")
 
     recs, t0 = [], time.perf_counter()
@@ -311,6 +368,7 @@ def main() -> int:
     print("\n=== gates")
     for k, v in gates.items():
         print(f"  {'SKIP' if v is None else ('PASS' if v else 'FAIL')}  {k}")
+    flush()                                   # send traces + scores before exiting
     return 1 if any(v is False for v in gates.values()) else 0
 
 

@@ -1,0 +1,13 @@
+.env
+.env.*
+.git
+.github
+.venv
+venv
+__pycache__/
+*.pyc
+data/
+evals/results/
+*.log
+*.tar.gz
+*.bak
