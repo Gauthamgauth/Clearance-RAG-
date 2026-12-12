@@ -2,6 +2,7 @@ openai==3.46.0
 chromadb==1.5.9
 langgraph==1.2.20
 langchain-core==1.7.6
+langchain==1.4.9
 fastapi==0.165.0
 uvicorn==0.54.0
 pydantic==2.14.3
