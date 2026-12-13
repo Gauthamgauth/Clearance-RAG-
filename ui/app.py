@@ -17,9 +17,9 @@ API_URL = os.getenv("API_URL", "http://localhost:8000")
 st.set_page_config(page_title="Clearance", page_icon="🔐")
 
 
-# ---------------------------------------------------------------------------
+
 # API helpers
-# ---------------------------------------------------------------------------
+
 @st.cache_data(ttl=300)
 def list_users() -> list[dict]:
     r = requests.get(f"{API_URL}/auth/users", timeout=10)
@@ -67,9 +67,11 @@ def render(msg: dict) -> None:
             st.caption(msg["meta"])
 
 
-# ---------------------------------------------------------------------------
+
+
 # Sidebar: user switcher
-# ---------------------------------------------------------------------------
+
+
 try:
     users = list_users()
 except requests.RequestException:
@@ -95,9 +97,11 @@ if st.session_state.get("username") != username:
 st.title("Company knowledge assistant")
 st.caption(f"Answers come only from documents **{labels[username]}** is allowed to see.")
 
-# ---------------------------------------------------------------------------
+
+
 # Chat
-# ---------------------------------------------------------------------------
+
+
 for m in st.session_state.messages:
     render(m)
 

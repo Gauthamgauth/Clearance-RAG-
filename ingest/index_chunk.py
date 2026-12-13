@@ -55,7 +55,7 @@ def main(dry_run: bool) -> None:
     if dry_run:
         return
 
-    # 1) embed only hashes we've never embedded
+    # embed only hashes we've never embedded
     cache = load_cache()
     by_hash = {c["content_hash"]: c["embed_text"] for c in to_upsert}
     missing = [h for h in by_hash if h not in cache]
@@ -69,7 +69,7 @@ def main(dry_run: bool) -> None:
         if (i // EMBED_BATCH) % 10 == 9:
             save_cache(cache)          # checkpoint: a crash won't lose paid work
 
-    # 2) upsert + delete
+    #  upsert + delete
     for i in range(0, len(to_upsert), UPSERT_BATCH):
         batch = to_upsert[i:i + UPSERT_BATCH]
         store.upsert(batch, [cache[c["content_hash"]].tolist() for c in batch])
@@ -79,7 +79,7 @@ def main(dry_run: bool) -> None:
     save_cache(cache, keep={c["content_hash"] for c in chunks})   # prune stale vectors
     print(f"\nstore now holds {store.count()} chunks")
 
-    # 3) smoke test: same question, two roles
+    #  smoke test: same question, two roles
     q = "What is the salary band for an L4 engineer?"
     qv = embed_query(q)
     for roles in (["employee"], ["hr"]):

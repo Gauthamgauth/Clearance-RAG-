@@ -18,9 +18,9 @@ from pathlib import Path
 
 import yaml
 
-# ---------------------------------------------------------------------------
+
 # Config
-# ---------------------------------------------------------------------------
+
 
 BASE_URL = "https://handbook.gitlab.com/handbook"
 ALL_ROLES = ["employee", "manager", "hr", "engineering"]
@@ -52,9 +52,8 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 MANY_BLANK_LINES_RE = re.compile(r"\n{3,}")
 
 
-# ---------------------------------------------------------------------------
+
 # Helpers
-# ---------------------------------------------------------------------------
 
 def split_front_matter(raw: str) -> tuple[dict, str]:
     """Return (front_matter_dict, body). Handles YAML '---' front matter."""
@@ -100,9 +99,9 @@ def fallback_title(body: str, rel: Path) -> str:
     return name.replace("-", " ").title()
 
 
-# ---------------------------------------------------------------------------
+
 # Main
-# ---------------------------------------------------------------------------
+
 
 def load(src: Path, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)

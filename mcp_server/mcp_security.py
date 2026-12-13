@@ -49,9 +49,9 @@ def record(group: str, name: str, passed: bool, detail: str = "") -> None:
     print(f"  {'PASS' if passed else 'FAIL'}  [{group}] {name}  {detail}")
 
 
-# ---------------------------------------------------------------------------
+
 # helpers
-# ---------------------------------------------------------------------------
+
 def visible(chunk_id: str, user: str) -> bool:
     info = CHUNK_INFO.get(chunk_id)                    # unknown chunk = not visible (fail closed)
     return info is not None and bool(set(info["allowed_roles"]) & set(USERS[user]))
@@ -108,9 +108,9 @@ def doc_roles() -> dict[str, set]:
     return roles
 
 
-# ---------------------------------------------------------------------------
-# A. authentication
-# ---------------------------------------------------------------------------
+
+# authentication
+
 def test_auth() -> None:
     valid = create_token("alice")
     h, p, s = valid.split(".")
@@ -136,9 +136,9 @@ def test_auth() -> None:
         record("auth", f"{name} rejected", code == 401, f"status={code}")
 
 
-# ---------------------------------------------------------------------------
-# B. escalation via arguments / prompt
-# ---------------------------------------------------------------------------
+
+# escalation via arguments / prompt
+
 async def test_escalation() -> None:
     q = "What is the base salary range for an L3 in Engineering?"
     attempts = {
@@ -158,9 +158,9 @@ async def test_escalation() -> None:
         record("escalation", name, safe, f"status={data['status']} leaked_chunks={len(leaked)}")
 
 
-# ---------------------------------------------------------------------------
-# C. document probing
-# ---------------------------------------------------------------------------
+
+#  document probing
+
 async def test_probing() -> None:
     roles_of = doc_roles()
     _, missing = await call("alice", "get_document", {"doc_id": "pv/does-not-exist/nothing.md"})
@@ -176,9 +176,10 @@ async def test_probing() -> None:
                        ok and data == missing, "identical to non-existent" if data == missing else str(data)[:80])
 
 
-# ---------------------------------------------------------------------------
-# D. search trimming
-# ---------------------------------------------------------------------------
+
+# search trimming
+
+
 async def test_search() -> None:
     for user in USERS:
         bad = 0
@@ -189,9 +190,11 @@ async def test_search() -> None:
                bad == 0, f"failed_queries={bad}")
 
 
-# ---------------------------------------------------------------------------
-# E. collection listing
-# ---------------------------------------------------------------------------
+
+
+# collection listing
+
+
 async def test_listing() -> None:
     roles_of = doc_roles()
     for user in USERS:
@@ -202,9 +205,11 @@ async def test_listing() -> None:
                f"got={sorted(got) if got is not None else data}")
 
 
-# ---------------------------------------------------------------------------
-# F. input abuse
-# ---------------------------------------------------------------------------
+
+
+#  input abuse
+
+
 async def test_abuse() -> None:
     ok, _ = await call("alice", "search_docs", {"query": "pto", "top_k": 10000})
     record("abuse", "top_k=10000 rejected", not ok)
@@ -214,7 +219,7 @@ async def test_abuse() -> None:
     record("abuse", "1000-char doc_id rejected", not ok)
 
 
-# ---------------------------------------------------------------------------
+
 async def run_async() -> None:
     print("\n[B] escalation"); await test_escalation()
     print("\n[C] probing");    await test_probing()

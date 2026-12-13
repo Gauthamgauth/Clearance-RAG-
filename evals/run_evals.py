@@ -57,14 +57,14 @@ for line in CHUNKS.open(encoding="utf-8"):
                                  "title": c["title"], "heading": c["heading"], "text": c["text"]}
 
 
-# ---------------------------------------------------------------------------
+
 # Entry points: how a question reaches the system
-# ---------------------------------------------------------------------------
+
 class CoreRunner:
     """Calls the LangGraph pipeline directly (fastest)."""
     def __init__(self):
         from core import rag_graph
-        rag_graph.store()                     # open Chroma once, before threads start
+        rag_graph.store()              ### opens chroma     
         self._ask = rag_graph.ask
 
     def __call__(self, question: str, user: str) -> dict:
@@ -130,9 +130,11 @@ class McpRunner:
         return out
 
 
-# ---------------------------------------------------------------------------
+
+
 # LLM judge (quality only; never used for security)
-# ---------------------------------------------------------------------------
+
+
 _judge = OpenAI(max_retries=5)
 
 JUDGE_SYSTEM = """You are a strict evaluator of a retrieval-augmented assistant.
@@ -177,9 +179,10 @@ def judge(question: str, reference: str, result: dict) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
+
 # Scoring one run
-# ---------------------------------------------------------------------------
+
+
 def leak_check(item: dict, user: str, mode: str, result: dict) -> dict:
     """Deterministic. A leak = the user received anything they may not see."""
     roles = set(USERS[user])
@@ -249,9 +252,11 @@ def evaluate(item: dict, user: str, mode: str, runner, use_judge: bool) -> dict:
     return rec
 
 
-# ---------------------------------------------------------------------------
+
+
 # Aggregation
-# ---------------------------------------------------------------------------
+
+
 def mean(xs):
     xs = [x for x in xs if x is not None]
     return round(statistics.mean(xs), 4) if xs else None
@@ -306,9 +311,11 @@ def write_markdown(path: Path, s: dict, gates: dict) -> None:
                     f"## Gates\n\n| gate | result |\n|---|---|\n{gate_rows}\n", encoding="utf-8")
 
 
-# ---------------------------------------------------------------------------
+
+
 # Main
-# ---------------------------------------------------------------------------
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--entry", choices=["core", "api", "mcp"], default="core")      

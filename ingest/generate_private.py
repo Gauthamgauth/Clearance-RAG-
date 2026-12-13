@@ -35,9 +35,9 @@ RAW_DIR = Path("data/raw/private")
 OUT = Path("data/processed/private.jsonl")
 random.seed(42)  # same facts every run
 
-# ---------------------------------------------------------------------------
+
 # Fictional roster (shared across docs so cross-document questions work)
-# ---------------------------------------------------------------------------
+
 PEOPLE = [
     # name,               team,           level, manager
     ("Aarav Mehta",       "Platform",     "L4", "Priya Nair"),
@@ -60,9 +60,11 @@ RATINGS = ["Exceeds expectations", "Meets expectations", "Meets expectations",
 HANDBOOK_VALUES = ["Collaboration", "Results", "Efficiency", "Diversity, Inclusion & Belonging",
                    "Iteration", "Transparency"]
 
-# ---------------------------------------------------------------------------
+
+
 # Document specs: (doc_type, slug, title, allowed_roles, facts, instructions)
-# ---------------------------------------------------------------------------
+
+
 def salary_band_specs():
     depts = {"Engineering": 1.00, "Security": 1.05, "Data": 0.98,
              "Product": 0.97, "People Ops": 0.85, "Finance": 0.90}
@@ -174,9 +176,11 @@ def runbook_specs():
 ALL_SPECS = (salary_band_specs() + review_specs() + pip_specs()
              + incident_specs() + reorg_specs() + runbook_specs())
 
-# ---------------------------------------------------------------------------
+
+
 # Generation
-# ---------------------------------------------------------------------------
+
+
 SYSTEM = (f"You write realistic internal documents for {COMPANY}, a fictional remote-first software "
           "company. All people, numbers and events are fictional. Output GitHub markdown only, using "
           "## and ### headings, no front-matter, no code fences around the whole document. "

@@ -39,9 +39,9 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldH
 log = logging.getLogger("clearance.mcp")
 
 
-# ---------------------------------------------------------------------------
+
 # Auth: bearer JWT -> AccessToken (runs before any tool)
-# ---------------------------------------------------------------------------
+
 class JWTTokenVerifier(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         try:
@@ -81,9 +81,9 @@ mcp = FastMCP(
 )
 
 
-# ---------------------------------------------------------------------------
+
 # Tools
-# ---------------------------------------------------------------------------
+
 @mcp.tool(annotations=READ_ONLY)
 async def search_docs(
     query: Annotated[str, Field(min_length=1, max_length=2000,

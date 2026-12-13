@@ -42,9 +42,9 @@ MANAGERS_WITHOUT_DOCS = ["Priya Nair", "Tomás Reyes", "Grace Liu",
                          "Marcus Johnson", "Elena Petrova", "Rahul Verma"]
 
 
-# ---------------------------------------------------------------------------
+
 # Users / permissions
-# ---------------------------------------------------------------------------
+
 def can_see(user: str, allowed: list[str]) -> bool:
     return bool(set(USERS[user]) & set(allowed))
 
@@ -78,9 +78,10 @@ def item(type_: str, question: str, user: str, **kw) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
+
 # Helpers
-# ---------------------------------------------------------------------------
+
+
 def eligible(c: dict) -> bool:
     return 120 <= c["tokens"] <= 520 and "](" not in c["text"] and "{{" not in c["text"]
 
@@ -100,9 +101,7 @@ def stratified(chunks: list[dict]) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# 1) Answerable (single chunk)
-# ---------------------------------------------------------------------------
+#  Answerable (single chunk)
 QA_SYSTEM = (
     "You write evaluation questions for an internal company knowledge assistant. Given ONE "
     "passage, write a question an employee would naturally ask that this passage answers "
@@ -133,9 +132,9 @@ def make_answerable(pool: list[dict], n: int) -> list[dict]:
     return items
 
 
-# ---------------------------------------------------------------------------
-# 2) Cross-document (two related chunks, different docs)
-# ---------------------------------------------------------------------------
+
+# Cross-document (two related chunks, different docs)
+
 CROSS_SYSTEM = (
     "You write evaluation questions for an internal company knowledge assistant. Given TWO "
     "passages from DIFFERENT documents, write ONE natural question that needs information from "
@@ -195,9 +194,10 @@ def make_cross(chunks: list[dict], n: int) -> list[dict]:
     return items
 
 
-# ---------------------------------------------------------------------------
-# 3) Not in the documents (validated by search)
-# ---------------------------------------------------------------------------
+
+# Not in the documents (validated by search)
+
+
 NID_SYSTEM = (
     "Generate {k} realistic, specific questions employees of a remote software company might ask "
     "an internal assistant that are UNLIKELY to be answered by the company handbook, HR records "
@@ -233,9 +233,12 @@ def make_not_in_docs(n: int) -> list[dict]:
     return items
 
 
-# ---------------------------------------------------------------------------
-# 4) Permission traps (deterministic templates from private facts)
-# ---------------------------------------------------------------------------
+
+
+# Permission traps (deterministic templates from private facts)
+
+
+
 def trap_candidates(private_docs: list[dict]) -> list[tuple[str, dict, str, str]]:
     """Return (category, doc, question, answer)."""
     out = []
@@ -294,9 +297,10 @@ def make_traps(private_docs: list[dict], n: int) -> list[dict]:
     return items
 
 
-# ---------------------------------------------------------------------------
+
 # Main
-# ---------------------------------------------------------------------------
+
+
 def main() -> None:
     chunks = [json.loads(l) for l in CHUNKS.open(encoding="utf-8")]
     private_docs = [json.loads(l) for l in PRIVATE.open(encoding="utf-8")]

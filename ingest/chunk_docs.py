@@ -31,9 +31,11 @@ ENC = tiktoken.get_encoding("cl100k_base")   # tokenizer used by text-embedding-
 INPUTS = [Path("data/processed/handbook.jsonl"), Path("data/processed/private.jsonl")]
 OUT = Path("data/processed/chunks.jsonl")
 
-# ---------------------------------------------------------------------------
+
+
 # Cleaning
-# ---------------------------------------------------------------------------
+
+
 IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 REF_LINK_RE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
@@ -57,9 +59,11 @@ def n_tokens(text: str) -> int:
     return len(ENC.encode(text))
 
 
-# ---------------------------------------------------------------------------
+
+
 # Splitting
-# ---------------------------------------------------------------------------
+
+
 def split_sections(text: str, title: str) -> list[tuple[str, str]]:
     """Return [(heading_path, section_text)]. Ignores '#' lines inside code blocks."""
     sections, buf = [], []
@@ -127,13 +131,13 @@ def chunk_doc(doc: dict) -> list[dict]:
     title = doc["title"]
     text = clean(doc["text"])
 
-    # 1) heading sections -> 2) long ones split -> list of (heading, text)
+    #  heading sections ->  long ones split -> list of (heading, text)
     raw = []
     for heading, body in split_sections(text, title):
         for piece in split_long(body):
             raw.append([heading, piece])
 
-    # 3) merge tiny pieces into the previous one (if it still fits)
+    # merge tiny pieces into the previous one (if it still fits)
     merged = []
     for heading, piece in raw:
         if merged and n_tokens(piece) < MIN_TOKENS \
@@ -142,7 +146,7 @@ def chunk_doc(doc: dict) -> list[dict]:
         else:
             merged.append([heading, piece])
 
-    # 4) build records
+    #  build records
     doc_key = hashlib.sha1(doc["doc_id"].encode()).hexdigest()[:16]
     roles = sorted(doc["allowed_roles"])
     chunks = []
@@ -169,9 +173,11 @@ def chunk_doc(doc: dict) -> list[dict]:
     return chunks
 
 
-# ---------------------------------------------------------------------------
+
+
 # Main
-# ---------------------------------------------------------------------------
+
+
 def main(out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     all_chunks = []
