@@ -42,8 +42,8 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # secrets are not given to PRs from forks
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # paid job: run manually (Actions -> ci -> Run workflow) when OpenAI credits are available
+    if: github.event_name == 'workflow_dispatch'
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENAI_MODEL: gpt-4o-mini
