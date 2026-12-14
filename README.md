@@ -5,7 +5,11 @@ Clearance is a company knowledge assistant that answers employee questions from 
 It runs as a **REST API**, a **Streamlit chat UI** with a role switcher, and an **MCP server**, so AI agents (Claude Desktop, Cursor and others) get exactly the same permissions as a human user.
 
 
-https://github.com/user-attachments/assets/YOUR-DEMO-VIDEO-ID
+
+
+https://github.com/user-attachments/assets/7cc8018e-cc5e-4288-808e-aa2230989dec
+
+
 
 
 **Results on a 150-question golden set:** 0 data leaks · recall@5 0.94 · MRR 0.94 · faithfulness 0.98 · citation accuracy 0.97 · $0.0005 per query · p95 latency 6.9 s
